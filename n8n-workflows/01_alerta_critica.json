@@ -1,0 +1,62 @@
+{
+  "name": "Triaje - Alerta Crítica y Alta (Webhook Receiver)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "triage-critical",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-critical",
+      "name": "Webhook Triaje Crítico",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.urgency_level }}",
+              "rightValue": "critico",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "if-critico",
+      "name": "¿Es Crítico?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"ok\", \"received\": true, \"triage_id\": {{ $json.triage_id }} }"
+      },
+      "id": "response-ok",
+      "name": "Respuesta OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [700, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Triaje Crítico": {
+      "main": [[{ "node": "¿Es Crítico?", "type": "main", "index": 0 }]]
+    },
+    "¿Es Crítico?": {
+      "main": [
+        [{ "node": "Respuesta OK", "type": "main", "index": 0 }],
+        [{ "node": "Respuesta OK", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "triaje" }, { "name": "alertas" }]
+}

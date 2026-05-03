@@ -1,0 +1,132 @@
+version: "3.9"
+
+services:
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: triaje_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - triaje_net
+
+  # ── FastAPI Backend ──────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: triaje_backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: 172.17.0.1
+      DB_PORT: 5432
+      DB_NAME: triaje_ia
+      DB_USER: postgres
+      DB_PASSWORD: sa
+      DATABASE_URL: postgresql://postgres:sa@172.17.0.1:5432/triaje_ia
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-supersecretkey-triaje-clinico-2024-produccion}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      N8N_WEBHOOK_CRITICAL: http://n8n:5678/webhook/triage-critical
+      N8N_WEBHOOK_HCE: http://n8n:5678/webhook/hce-sync
+      N8N_WEBHOOK_DAILY: http://n8n:5678/webhook/daily-report
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: "587"
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+      MEDICAL_TEAM_EMAILS: ${MEDICAL_TEAM_EMAILS:-salopezma@unitru.edu.pe,gdrojasvi@unitru.edu.pe,requezadaro@unitru.edu.pe,dalucanoni@unitru.edu.pe}
+      ALLOWED_ORIGINS: http://localhost:3000,http://localhost:8501,http://localhost:80,http://triajeia.duckdns.org
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    volumes:
+      - ./backend:/app
+    networks:
+      - triaje_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── React Frontend ──────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: http://triajeia.duckdns.org/api
+    container_name: triaje_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - triaje_net
+
+  # ── n8n Automation ──────────────────────────────────────────────────────────
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: triaje_n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=triajeia.duckdns.org
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - NODE_ENV=production
+      - WEBHOOK_URL=http://triajeia.duckdns.org:5678/
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - triaje_net
+
+  # ── HCE Mock API ─────────────────────────────────────────────────────────────
+  hce-mock:
+    image: python:3.11-slim
+    container_name: triaje_hce_mock
+    restart: unless-stopped
+    command: >
+      sh -c "pip install fastapi uvicorn --quiet &&
+             python -c \"
+             from fastapi import FastAPI
+             from datetime import datetime
+             import random, string, uvicorn
+
+             app = FastAPI(title='HCE Mock API')
+
+             @app.post('/api/hce/encounters')
+             async def create_encounter(request: dict = None):
+                 enc_id = 'HCE-' + ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+                 return {'encounter_id': enc_id, 'status': 'created', 'timestamp': datetime.utcnow().isoformat()}
+
+             @app.get('/api/hce/patients/{patient_id}')
+             async def get_patient(patient_id: str):
+                 return {'id': patient_id, 'status': 'found', 'hce_records': random.randint(0, 20)}
+
+             @app.get('/health')
+             async def health():
+                 return {'status': 'ok', 'service': 'HCE Mock'}
+
+             if __name__ == '__main__':
+                 uvicorn.run(app, host='0.0.0.0', port=8001)
+             \""
+    ports:
+      - "8001:8001"
+    networks:
+      - triaje_net
+
+volumes:
+  redis_data:
+  n8n_data:
+
+networks:
+  triaje_net:
+    driver: bridge

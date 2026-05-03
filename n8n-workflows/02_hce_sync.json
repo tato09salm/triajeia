@@ -1,0 +1,92 @@
+{
+  "name": "Triaje - Sincronización HCE (con Update Postgres)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hce-sync",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-hce",
+      "name": "Webhook HCE Sync",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nconst fhirEncounter = {\n  resourceType: 'Encounter',\n  id: `triaje-${data.triage_id}`,\n  status: 'finished',\n  subject: {\n    reference: `Patient/${data.patient.hce_id || data.patient.id}`,\n    display: data.patient.name\n  },\n  reasonCode: [{ text: data.encounter.main_symptoms }],\n  extension: [\n    { url: 'urgency', valueString: data.encounter.urgency_level }\n  ]\n};\n\nreturn [{\n  json: {\n    fhir_encounter: fhirEncounter,\n    triage_id: data.triage_id,\n    patient_id: data.patient.id\n  }\n}];"
+      },
+      "id": "transform-fhir",
+      "name": "Transformar a FHIR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.HCE_API_URL }}/encounters",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-API-Key", "value": "={{ $env.HCE_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "", "value": "={{ JSON.stringify($json.fhir_encounter) }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-hce",
+      "name": "POST a HCE Externa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=UPDATE triages SET hce_synced = true, hce_sync_at = NOW(), hce_encounter_id = '{{ $json.id || \"HCE-\" + $node[\"Transformar a FHIR\"].json.triage_id }}' WHERE id = {{ $node[\"Transformar a FHIR\"].json.triage_id }};"
+      },
+      "id": "update-postgres",
+      "name": "Actualizar Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.2,
+      "position": [700, 300],
+      "credentials": {
+        "postgres": { "id": "postgres-creds-id" }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"success\": true, \"message\": \"Sincronizado y actualizado en DB\" }"
+      },
+      "id": "respond-hce",
+      "name": "Responder OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Webhook HCE Sync": {
+      "main": [[{ "node": "Transformar a FHIR", "type": "main", "index": 0 }]]
+    },
+    "Transformar a FHIR": {
+      "main": [[{ "node": "POST a HCE Externa", "type": "main", "index": 0 }]]
+    },
+    "POST a HCE Externa": {
+      "main": [[{ "node": "Actualizar Postgres", "type": "main", "index": 0 }]]
+    },
+    "Actualizar Postgres": {
+      "main": [[{ "node": "Responder OK", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": { "executionOrder": "v1" }
+}
